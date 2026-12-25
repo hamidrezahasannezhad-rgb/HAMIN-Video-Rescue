@@ -59,6 +59,8 @@ jobs:
       - name: GUI tests
         shell: pwsh
         run: |
+          Copy-Item original-encoder.exe ffmpeg.exe -Force
+          Copy-Item original-probe.exe ffprobe.exe -Force
           $out = & python test_gui.py 2>&1 | Out-String
           $code = $LASTEXITCODE
           Set-Content -Path gui-log.txt -Value $out -Encoding utf8
