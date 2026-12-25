@@ -98,13 +98,14 @@ def build_gui(root):
             messagebox.showerror('HAMIN', str(ex))
             return
         th = 4 if threads.get() == '4' else 2
+        quality_val, low_val, pretest_val = quality.get(), low.get(), pretest.get()
         stop.clear()
         reset_progress()
         set_running(True, 'convert')
 
         def worker():
             try:
-                batch(a, b, quality.get(), q.put, stop, th, low.get(), pretest.get(),
+                batch(a, b, quality_val, q.put, stop, th, low_val, pretest_val,
                       lambda frac: q.put(('progress', frac)))
             except Exception as ex:
                 q.put('خطا: ' + str(ex))
@@ -119,13 +120,14 @@ def build_gui(root):
         if not src.get():
             messagebox.showerror('HAMIN', 'پوشه فیلم‌های اصلی را انتخاب کنید.')
             return
+        src_path = Path(src.get())
         stop.clear()
         reset_progress()
         set_running(True, 'diagnose')
 
         def worker():
             try:
-                diagnose_batch(Path(src.get()), None, q.put, stop)
+                diagnose_batch(src_path, None, q.put, stop)
             except Exception as ex:
                 q.put('خطا: ' + str(ex))
             finally:
