@@ -20,33 +20,80 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - shell: pwsh
+      - name: Install tools
+        shell: pwsh
         run: |
           python -m pip install pyinstaller
+          if ($LASTEXITCODE) { throw 'pip failed' }
           curl.exe -fL --retry 3 https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z -o tools.7z
+          if ($LASTEXITCODE) { throw 'ffmpeg download failed' }
           7z e tools.7z -r ffmpeg.exe ffprobe.exe
+          if ($LASTEXITCODE) { throw '7z failed' }
           .\ffmpeg.exe -version | Select-Object -First 1 | Out-Host
           .\ffmpeg.exe -filters 2>&1 | Select-String zscale | Out-Host
-          python test_logic.py
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          python test_logic.py 2>&1 | Tee-Object -FilePath unit-log.txt | Out-Host
           if ($LASTEXITCODE) { throw 'Unit tests failed' }
-          python -m PyInstaller --clean --onefile --windowed --name HAMIN-Video-Rescue --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." hamin_video.py
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --clean --onefile --windowed --name HAMIN-Video-Rescue --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." hamin_video.py 2>&1 | Tee-Object -FilePath build-log.txt | Select-Object -Last 15 | Out-Host
           if ($LASTEXITCODE) { throw 'Build failed' }
           Move-Item ffmpeg.exe original-encoder.exe
           Move-Item ffprobe.exe original-probe.exe
-          python verify.py dist/HAMIN-Video-Rescue.exe
-          if ($LASTEXITCODE) { throw 'EXE tests failed' }
-          python test_gui.py
-          if ($LASTEXITCODE) { throw 'GUI tests failed' }
+      - name: EXE tests
+        shell: pwsh
+        run: |
+          $out = & python verify.py dist/HAMIN-Video-Rescue.exe 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Set-Content -Path verify-log.txt -Value $out -Encoding utf8
+          $out -split "`r?`n" | Select-Object -Last 40 | Out-Host
+          if ($code) {
+            $tail = ($out -split "`r?`n" | Select-Object -Last 12) -join '%0A'
+            $tail = $tail.Replace('%', '%25').Replace("`r", '')
+            Write-Host "::error::$tail"
+            throw "EXE tests failed ($code)"
+          }
+      - name: GUI tests
+        shell: pwsh
+        run: |
+          $out = & python test_gui.py 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Set-Content -Path gui-log.txt -Value $out -Encoding utf8
+          $out -split "`r?`n" | Select-Object -Last 40 | Out-Host
+          if ($code) {
+            $tail = ($out -split "`r?`n" | Select-Object -Last 12) -join '%0A'
+            $tail = $tail.Replace('%', '%25').Replace("`r", '')
+            Write-Host "::error::$tail"
+            throw "GUI tests failed ($code)"
+          }
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HAMIN-Windows-2.0-logs
+          path: |
+            unit-log.txt
+            build-log.txt
+            verify-log.txt
+            gui-log.txt
+            verify-work/**/log-*.txt
+            verify-work/**/report-*.csv
+            verify-work/**/diagnose-*.csv
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: HAMIN-Windows-2.0
           path: dist/HAMIN-Video-Rescue.exe
           if-no-files-found: error
           compression-level: 0
       - name: Publish tested EXE
-        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != '' && success()
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ inputs.tag }}" dist/HAMIN-Video-Rescue.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.0 | Windows 10 x64" --notes "HAMIN Video Rescue 2.0 for Windows 10 x64 (64-bit). Built from hamin_video.py with Python 3.12, PyInstaller and the latest full FFmpeg build (FFmpeg and FFprobe are inside the EXE). Same code as the automated test run on Windows Server 2022 in this workflow: unit tests, end-to-end tests of the EXE and GUI workflow tests all passed. Not tested on a physical Windows 10 laptop, on Windows 7 or 8, with a real iPhone 13 video, or on a real TV. See README for features, test details and limits."
+          gh release create "${{ inputs.tag }}" dist/HAMIN-Video-Rescue.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.0 | Windows 10 x64" --notes "HAMIN Video Rescue 2.0 for Windows 10 x64 (64-bit). Built from hamin_video.py and hamin_gui.py with Python 3.12, PyInstaller and the latest full FFmpeg build (FFmpeg and FFprobe are inside the EXE). Same code as the automated test run on Windows Server 2022 in this workflow: unit tests, end-to-end tests of the EXE and GUI workflow tests all passed. Not tested on a physical Windows 10 laptop, on Windows 7 or 8, with a real iPhone 13 video, or on a real TV. See README for features, test details and limits."
