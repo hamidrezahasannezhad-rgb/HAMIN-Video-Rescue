@@ -2,11 +2,18 @@ name: Legacy
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag. Leave empty for a test-only run.'
+        required: false
+        default: ''
 permissions:
   contents: write
 jobs:
   build:
     runs-on: windows-2022
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,24 +25,30 @@ jobs:
           python -m pip install pyinstaller==5.13.2
           curl.exe -fL --retry 3 https://github.com/GyanD/codexffmpeg/releases/download/6.1.1/ffmpeg-6.1.1-full_build.7z -o tools.7z
           7z e tools.7z -r ffmpeg.exe ffprobe.exe
+          .\ffmpeg.exe -version | Select-Object -First 1 | Out-Host
           .\ffmpeg.exe -filters 2>&1 | Select-String zscale | Out-Host
           $ucrt = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Redist\*\ucrt\DLLs\x64\ucrtbase.dll" | Sort-Object FullName -Descending | Select-Object -First 1
           if (!$ucrt) { throw 'Missing UCRT' }
           $dlls = Join-Path $ucrt.DirectoryName '*.dll'
+          python test_logic.py
+          if ($LASTEXITCODE) { throw 'Unit tests failed' }
           python -m PyInstaller --add-binary "$dlls;." --clean --onefile --windowed --name HAMIN-Video-Rescue --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." hamin_video.py
-          if ($LASTEXITCODE) { throw 'build failed' }
+          if ($LASTEXITCODE) { throw 'Build failed' }
           Move-Item ffmpeg.exe original-encoder.exe
           Move-Item ffprobe.exe original-probe.exe
-          python verify.py
-          if ($LASTEXITCODE) { throw 'Test failure' }
           Rename-Item dist/HAMIN-Video-Rescue.exe HAMIN-Video-Rescue-Win7-8.exe
+          python verify.py dist/HAMIN-Video-Rescue-Win7-8.exe
+          if ($LASTEXITCODE) { throw 'EXE tests failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: HAMIN-Legacy
+          name: HAMIN-Legacy-2.0
           path: dist/HAMIN-Video-Rescue-Win7-8.exe
           if-no-files-found: error
           compression-level: 0
       - name: Publish tested EXE
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create --prerelease "legacy-${{ github.run_number }}" dist/HAMIN-Video-Rescue-Win7-8.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue | Windows 7 SP1 and 8 x64 target" --notes "Based on Compatibility 1.0. Automated checks on Windows Server 2022. Not tested on Windows 7 or 8."
+        run: |
+          gh release create --prerelease "${{ inputs.tag }}" dist/HAMIN-Video-Rescue-Win7-8.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.0 | Windows 7 SP1 and 8 x64 target" --notes "HAMIN Video Rescue 2.0 for the Windows 7 SP1 and Windows 8 x64 target. Built with Python 3.8.10, PyInstaller 5.13.2, FFmpeg 6.1.1 and UCRT DLLs inside the EXE. Same code as the automated test run on Windows Server 2022 in this workflow: unit tests and end-to-end tests of the EXE passed. This build was NOT run on Windows 7 or Windows 8. It is an experimental target build. Not tested with a real iPhone 13 video or on a real TV. See README for features, test details and limits."
