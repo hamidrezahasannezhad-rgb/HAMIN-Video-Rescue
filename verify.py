@@ -78,13 +78,23 @@ def audio_samples(path, seconds=None):
 
 
 def onsets(path, windows):
+    """Find the start of each tone (1000 Hz) in a decoded 8 kHz mono sample array."""
     arr = audio_samples(path)
     out = []
+    win = 80  # 10 ms
     for lo, hi in windows:
         found = None
-        for i in range(int(lo * 8000), min(int(hi * 8000), len(arr) - 30)):
-            if abs(arr[i]) > 3000 and all(abs(arr[i + k]) > 3000 for k in range(1, 20)):
-                found = i / 8000.0
+        start = int(lo * 8000)
+        for i in range(start, min(int(hi * 8000), len(arr) - win)):
+            loud = 0
+            for x in arr[i:i + win]:
+                if abs(x) > 3000:
+                    loud += 1
+            if loud >= 50:
+                j = max(0, i - win)
+                while j < i + win and abs(arr[j]) <= 3000:
+                    j += 1
+                found = j / 8000.0
                 break
         out.append(found)
     return out
@@ -225,7 +235,8 @@ def make_inputs(src):
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2',
         '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le',
         '-vf', 'setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv',
-        '-c:a', 'aac', '-ac', '1', src / '06 PQ HDR.mkv')
+        '-c:a', 'aac', '-ac', '1',
+        src / '06 PQ HDR.mkv')
     enc('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=2', '-c:v', 'libx265', '-preset', 'ultrafast',
         '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-colorspace', 'bt2020nc',
         src / '07 Unknown Color.mkv')
@@ -296,6 +307,7 @@ def test_full_batch(src):
     assert abs((o_in[1] - o_in[0]) - (o_out[1] - o_out[0])) <= 0.03, (o_in, o_out)
     for t, b in zip((2.0, 12.0), o_out):
         assert abs(b - t) <= 0.15, (t, b)
+    # Only the first audio track (300 Hz) is kept from the multi-track file.
     zc = zero_crossings(out / ('05 Multi Tracks.mkv.compatible.mp4'))
     assert 400 <= zc <= 900, zc
     mtimes = {p.name: p.stat().st_mtime_ns for p in out.iterdir()}
