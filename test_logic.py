@@ -31,6 +31,7 @@ class LogicTests(unittest.TestCase):
         self.assertIn('min(iw,1920)', f)
         self.assertIn('force_divisible_by=2', f)
         self.assertIn('format=yuv420p', f)
+        self.assertIn('setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv', f)
 
     def test_filter_hlg_and_pq_tonemap(self):
         for trc in ('arib-std-b67', 'smpte2084'):
@@ -40,6 +41,7 @@ class LogicTests(unittest.TestCase):
             self.assertIn('zscale=t=linear', f)
             self.assertIn('tonemap=tonemap=hable', f)
             self.assertIn('zscale=t=bt709:m=bt709:r=tv', f)
+            self.assertIn('setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv', f)
             self.assertIn('min(iw,1280)', f)
             self.assertIn('min(ih,720)', f)
 
