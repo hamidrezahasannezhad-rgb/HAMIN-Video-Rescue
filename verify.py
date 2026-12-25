@@ -286,7 +286,7 @@ def test_full_batch(src):
     assert 'آزمایش خودکار 3 فیلم اول:' in log, log[-1500:]
     assert log.count('آزمایش موفق:') == 3, log[-1500:]
     assert 'آزمایش خودکار موفق بود. تبدیل گروهی آغاز شد.' in log
-    assert 'HAMIN Video Rescue 2.0 | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
+    assert 'HAMIN Video Rescue 2.1 | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
     assert 'فضای لازم تقریبی:' in log and 'فضای خالی:' in log
     assert 'HLG HDR' in log and 'PQ HDR' in log and 'چرخش 90 درجه' in log
     assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-')], 'temporary folder left behind'
