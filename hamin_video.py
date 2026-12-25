@@ -154,7 +154,9 @@ def filter_for(v, quality):
     # After auto rotation: respect orientation, never upscale, force even dimensions, CFR 30 fps.
     filters += (f"scale=w='if(gte(iw,ih),min(iw,{big}),min(iw,{small}))':"
                 f"h='if(gte(iw,ih),min(ih,{small}),min(ih,{big}))':"
-                'force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=30,format=yuv420p')
+                'force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=30,format=yuv420p,'
+                # FFmpeg 7.1+ and 9.x ignore output -color_primaries/-color_trc when frames are untagged.
+                'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv')
     return filters, hdr
 
 
@@ -333,8 +335,12 @@ def verify_output(in_info, out_info, path, quality, threads, low_priority=True):
     oa_d = stream_duration(oa[0], d_out) if oa else None
     if abs(ov_d - iv_d) > TOL_DURATION:
         raise RuntimeError(f'زمان‌بندی تصویر با ورودی فرق دارد ({iv_d:.2f} در برابر {ov_d:.2f} ثانیه).')
-    if ia and abs(oa_d - ia_d) > TOL_DURATION:
+    transport = 'mpegts' in str(in_info.get('format', {}).get('format_name', ''))
+    if ia and not transport and abs(oa_d - ia_d) > TOL_DURATION:
         raise RuntimeError(f'زمان‌بندی صدا با ورودی فرق دارد ({ia_d:.2f} در برابر {oa_d:.2f} ثانیه).')
+    if ia and transport and abs(oa_d - d_out) > 0.6:
+        # Transport streams do not store a reliable audio duration; only reject a large gap.
+        raise RuntimeError(f'زمان‌بندی صدا در خروجی با تصویر فرق دارد ({oa_d:.2f} در برابر {d_out:.2f} ثانیه).')
     nb = v.get('nb_frames')
     if nb:
         try:
