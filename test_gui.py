@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""GUI workflow test through Tk on Windows. Run after original-encoder.exe exists in cwd."""
+"""GUI workflow test through Tk on Windows. Run after ffmpeg.exe/ffprobe.exe exist in cwd."""
 import csv
 import subprocess
 import sys
@@ -88,10 +88,11 @@ def main():
         app['start']()
         assert pump(root, lambda: not app['is_running'](), 150), 'GUI run did not finish'
         root.update()
-        assert (out1 / 'clip.mp4.compatible.mp4').is_file(), 'output missing after GUI run'
+        log_text = app['log'].get('1.0', 'end')
+        files = [str(x) for x in out1.glob('*')] if out1.exists() else []
+        assert (out1 / 'clip.mp4.compatible.mp4').is_file(), 'output missing after GUI run; log=%r files=%r' % (log_text, files)
         assert abs(bar_value(app['progressbar']) - 100.0) < 0.01, bar_value(app['progressbar'])
         assert app['percent'].get() == '۱۰۰٪', app['percent'].get()
-        log_text = app['log'].get('1.0', 'end')
         assert 'آزمایش خودکار' in log_text and 'آزمایش موفق' in log_text, log_text[-500:]
         log1 = newest(out1, 'log-*.txt').read_text(encoding='utf-8')
         assert 'کیفیت: 720p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log1
@@ -115,7 +116,9 @@ def main():
         app['start']()
         assert pump(root, lambda: not app['is_running'](), 150), 'GUI run 2 did not finish'
         root.update()
-        assert (out2 / 'clip.mp4.compatible.mp4').is_file()
+        log_text = app['log'].get('1.0', 'end')
+        files = [str(x) for x in out2.glob('*')] if out2.exists() else []
+        assert (out2 / 'clip.mp4.compatible.mp4').is_file(), 'output missing after GUI run 2; log=%r files=%r' % (log_text, files)
         log2 = newest(out2, 'log-*.txt').read_text(encoding='utf-8')
         assert 'کیفیت: 720p | رشته‌ها: 4' in log2 and 'آزمایش خودکار سه فیلم اول: خیر' in log2
         assert 'آزمایش خودکار 1 فیلم اول:' not in log2
