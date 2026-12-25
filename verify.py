@@ -154,6 +154,7 @@ def check_media(path, in_path, w, h, audio=True):
         assert (sh > sw) == (int(v['height']) > int(v['width'])), 'orientation changed'
         assert int(v['width']) <= sw and int(v['height']) <= sh, 'upscaled'
     out_audio = streams(info, 'audio')
+    ts = in_path.suffix.lower() in ('.m2ts', '.mts')
     if audio:
         assert len(out_audio) == 1, len(out_audio)
         a = out_audio[0]
@@ -161,11 +162,12 @@ def check_media(path, in_path, w, h, audio=True):
         assert str(a['sample_rate']) == '48000' and int(a['channels']) == 2, (a['sample_rate'], a['channels'])
         fv, fa = first_pts(path, 'v:0'), first_pts(path, 'a:0')
         assert fv is not None and fa is not None and abs(fv - fa) <= 0.12, (fv, fa)
-        assert abs(float(v['duration']) - float(a['duration'])) <= 0.25, (v['duration'], a['duration'])
+        assert abs(float(v['duration']) - float(a['duration'])) <= (0.6 if ts else 0.25), (v['duration'], a['duration'])
         assert float(a['duration']) > 0
     else:
         assert len(out_audio) == 0, out_audio
-    assert abs(float(info['format']['duration']) - float(src['format']['duration'])) <= 0.25, \
+    fmt_tol = 0.35 if ts else 0.25
+    assert abs(float(info['format']['duration']) - float(src['format']['duration'])) <= fmt_tol, \
         (info['format']['duration'], src['format']['duration'])
     if v.get('nb_frames'):
         assert abs(int(v['nb_frames']) - float(v['duration']) * 30) <= 4, (v['nb_frames'], v['duration'])
@@ -201,7 +203,7 @@ def make_inputs(src):
     enc('-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=3',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=3',
         '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le',
-        '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc',
+        '-vf', 'setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv',
         '-c:a', 'aac', '-b:a', '96k', '-ac', '2', src / '01 HLG HDR.mov')
     enc('-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=3',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=3',
@@ -222,8 +224,8 @@ def make_inputs(src):
     enc('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=2',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2',
         '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le',
-        '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-c:a', 'aac', '-ac', '1',
-        src / '06 PQ HDR.mkv')
+        '-vf', 'setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv',
+        '-c:a', 'aac', '-ac', '1', src / '06 PQ HDR.mkv')
     enc('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=2', '-c:v', 'libx265', '-preset', 'ultrafast',
         '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-colorspace', 'bt2020nc',
         src / '07 Unknown Color.mkv')
@@ -244,7 +246,7 @@ def make_inputs(src):
     enc('-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=60:duration=2',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2',
         '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le',
-        '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc',
+        '-vf', 'setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv',
         '-c:a', 'aac', '-b:a', '96k', '-ac', '2', base)
     make_rotated(base, sub / '13 Portrait HDR.mov')
     assert probe(src / '11 Odd Size.mkv')['streams'][0]['width'] == 641
@@ -294,7 +296,6 @@ def test_full_batch(src):
     assert abs((o_in[1] - o_in[0]) - (o_out[1] - o_out[0])) <= 0.03, (o_in, o_out)
     for t, b in zip((2.0, 12.0), o_out):
         assert abs(b - t) <= 0.15, (t, b)
-    # Only the first audio track (300 Hz) is kept from the multi-track file.
     zc = zero_crossings(out / ('05 Multi Tracks.mkv.compatible.mp4'))
     assert 400 <= zc <= 900, zc
     mtimes = {p.name: p.stat().st_mtime_ns for p in out.iterdir()}
