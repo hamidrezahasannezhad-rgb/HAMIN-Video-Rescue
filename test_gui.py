@@ -41,6 +41,14 @@ def read_report(path):
         return list(csv.DictReader(f))
 
 
+def opt(widget, name):
+    return str(widget.cget(name))
+
+
+def bar_value(widget):
+    return float(str(widget['value']))
+
+
 def main():
     work = Path(tempfile.mkdtemp(prefix='hamin-gui-'))
     src = work / 'src'
@@ -59,9 +67,9 @@ def main():
     root.update()
     try:
         # All new controls exist.
-        assert app['progressbar']['mode'] == 'determinate'
-        assert app['diagnose_button']['text'] == 'عیب‌یابی فیلم‌ها'
-        assert app['cancel']['text'] == 'توقف پس از فایل فعلی'
+        assert opt(app['progressbar'], 'mode') == 'determinate', opt(app['progressbar'], 'mode')
+        assert opt(app['diagnose_button'], 'text') == 'عیب‌یابی فیلم‌ها'
+        assert opt(app['cancel'], 'text') == 'توقف پس از فایل فعلی'
         assert app['threads'].get() == '2' and app['low'].get() is True and app['pretest'].get() is True
         assert app['quality'].get() == '1080'
 
@@ -81,7 +89,7 @@ def main():
         assert pump(root, lambda: not app['is_running'](), 150), 'GUI run did not finish'
         root.update()
         assert (out1 / 'clip.mp4.compatible.mp4').is_file(), 'output missing after GUI run'
-        assert abs(float(app['progressbar']['value']) - 100.0) < 0.01, app['progressbar']['value']
+        assert abs(bar_value(app['progressbar']) - 100.0) < 0.01, bar_value(app['progressbar'])
         assert app['percent'].get() == '۱۰۰٪', app['percent'].get()
         log_text = app['log'].get('1.0', 'end')
         assert 'آزمایش خودکار' in log_text and 'آزمایش موفق' in log_text, log_text[-500:]
@@ -111,7 +119,7 @@ def main():
         log2 = newest(out2, 'log-*.txt').read_text(encoding='utf-8')
         assert 'کیفیت: 720p | رشته‌ها: 4' in log2 and 'آزمایش خودکار سه فیلم اول: خیر' in log2
         assert 'آزمایش خودکار 1 فیلم اول:' not in log2
-        assert abs(float(app['progressbar']['value']) - 100.0) < 0.01
+        assert abs(bar_value(app['progressbar']) - 100.0) < 0.01
 
         # Stop button: pressing it ends the batch without publishing a partial file.
         out3 = work / 'out3'
