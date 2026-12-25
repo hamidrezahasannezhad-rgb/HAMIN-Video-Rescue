@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Unit tests for HAMIN Video Rescue 2.0 logic. Run: python test_logic.py"""
+"""Unit tests for HAMIN Video Rescue 2.1 logic. Run: python test_logic.py"""
 import ctypes
 import os
 import subprocess
@@ -20,7 +20,7 @@ import hamin_video as hv
 
 class LogicTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(hv.VERSION, '2.0')
+        self.assertEqual(hv.VERSION, '2.1')
 
     def test_filter_sdr(self):
         v = {'color_transfer': 'bt709', 'color_space': 'bt709'}
