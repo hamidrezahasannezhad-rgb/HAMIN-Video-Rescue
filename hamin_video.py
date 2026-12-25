@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""HAMIN Video Rescue 2.0. Converts copies only. Never changes source videos."""
+"""HAMIN Video Rescue 2.1. Converts copies only. Never changes source videos."""
 import argparse, csv, datetime, json, os, queue, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 import hamin_gui
 
-VERSION = '2.0'
+VERSION = '2.1'
 EXTS = {'.mov', '.mp4', '.m4v', '.avi', '.mkv', '.3gp', '.mts', '.m2ts'}
 BASE = Path(__file__).resolve().parent
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -255,7 +255,7 @@ def encode_args(src, tmp, v, a, quality, threads):
     if a is not None:
         args += ['-map', f"0:{a['index']}", '-af', AUDIO_FILTER]
     args += ['-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-profile:v', 'high', '-level:v', '4.0',
-             '-maxrate', '12M', '-bufsize', '24M', '-g', '60', '-threads', str(threads), '-pix_fmt', 'yuv420p',
+             '-maxrate', '20M', '-bufsize', '40M', '-g', '60', '-threads', str(threads), '-pix_fmt', 'yuv420p',
              '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
              '-r', '30', '-fps_mode', 'cfr', '-video_track_timescale', '30000']
     if a is not None:
