@@ -1,0 +1,36 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - shell: pwsh
+        run: |
+          python -m pip install pyinstaller
+          curl.exe -fL --retry 3 https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z -o tools.7z
+          7z e tools.7z -r ffmpeg.exe ffprobe.exe
+          .\ffmpeg.exe -filters 2>&1 | Select-String zscale | Out-Host
+          python -m PyInstaller --clean --onefile --windowed --name HAMIN-Video-Rescue --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." hamin_video.py
+          if ($LASTEXITCODE) { throw 'build failed' }
+          Move-Item ffmpeg.exe original-encoder.exe
+          Move-Item ffprobe.exe original-probe.exe
+          python verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HAMIN-Windows
+          path: dist/HAMIN-Video-Rescue.exe
+          if-no-files-found: error
+          compression-level: 0
+      - name: Publish tested EXE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" dist/HAMIN-Video-Rescue.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue | Windows x64" --notes "Based on Compatibility 1.0. Automated checks on Windows Server 2022."
