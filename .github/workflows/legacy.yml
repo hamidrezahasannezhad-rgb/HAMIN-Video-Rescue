@@ -1,0 +1,41 @@
+name: Legacy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.8.10'
+          architecture: x64
+      - shell: pwsh
+        run: |
+          python -m pip install pyinstaller==5.13.2
+          curl.exe -fL --retry 3 https://github.com/GyanD/codexffmpeg/releases/download/6.1.1/ffmpeg-6.1.1-full_build.7z -o tools.7z
+          7z e tools.7z -r ffmpeg.exe ffprobe.exe
+          .\ffmpeg.exe -filters 2>&1 | Select-String zscale | Out-Host
+          $ucrt = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Redist\*\ucrt\DLLs\x64\ucrtbase.dll" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$ucrt) { throw 'Missing UCRT' }
+          $dlls = Join-Path $ucrt.DirectoryName '*.dll'
+          python -m PyInstaller --add-binary "$dlls;." --clean --onefile --windowed --name HAMIN-Video-Rescue --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." hamin_video.py
+          if ($LASTEXITCODE) { throw 'build failed' }
+          Move-Item ffmpeg.exe original-encoder.exe
+          Move-Item ffprobe.exe original-probe.exe
+          python verify.py
+          if ($LASTEXITCODE) { throw 'Test failure' }
+          Rename-Item dist/HAMIN-Video-Rescue.exe HAMIN-Video-Rescue-Win7-8.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HAMIN-Legacy
+          path: dist/HAMIN-Video-Rescue-Win7-8.exe
+          if-no-files-found: error
+          compression-level: 0
+      - name: Publish tested EXE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create --prerelease "legacy-${{ github.run_number }}" dist/HAMIN-Video-Rescue-Win7-8.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue | Windows 7 SP1 and 8 x64 target" --notes "Based on Compatibility 1.0. Automated checks on Windows Server 2022. Not tested on Windows 7 or 8."
