@@ -66,7 +66,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: HAMIN-Legacy-2.1-logs
+          name: HAMIN-Legacy-2.2-logs
           path: |
             unit-log.txt
             build-log.txt
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: HAMIN-Legacy-2.1
+          name: HAMIN-Legacy-2.2
           path: dist/HAMIN-Video-Rescue-Win7-8.exe
           if-no-files-found: error
           compression-level: 0
@@ -88,4 +88,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create --prerelease "${{ inputs.tag }}" dist/HAMIN-Video-Rescue-Win7-8.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.1 | Windows 7 SP1 and 8 x64 target" --notes "HAMIN Video Rescue 2.1 for the Windows 7 SP1 and Windows 8 x64 target. Built with Python 3.8.10, PyInstaller 5.13.2, FFmpeg 6.1.1 and UCRT DLLs inside the EXE. Same code as the automated test run on Windows Server 2022 in this workflow: unit tests and end-to-end tests of the EXE passed. This build was NOT run on Windows 7 or Windows 8. It is an experimental target build. Not tested with a real iPhone 13 video or on a real TV. See README for features, test details and limits."
+          gh release create --prerelease "${{ inputs.tag }}" dist/HAMIN-Video-Rescue-Win7-8.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.2 | Windows 7 SP1 and 8 x64 target" --notes "HAMIN Video Rescue 2.2 for the Windows 7 SP1 and Windows 8 x64 target. Built with Python 3.8.10, PyInstaller 5.13.2, FFmpeg 6.1.1 and UCRT DLLs inside the EXE. Same code as the automated test run on Windows Server 2022 in this workflow: unit tests and end-to-end tests of the EXE passed. This build was NOT run on Windows 7 or Windows 8. It is an experimental target build. Not tested with a real iPhone 13 video or on a real TV. The automatic pretest of the first three films keeps its outputs, the disk-space estimate uses the real 20 Mbps cap, and Stop finishes, verifies and saves the current file before it stops. See README for features, test details and limits."
