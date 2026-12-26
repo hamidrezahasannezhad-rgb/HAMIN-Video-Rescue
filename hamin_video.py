@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""HAMIN Video Rescue 2.2. Converts copies only. Never changes source videos."""
+"""HAMIN Video Rescue 2.3 beta. Converts copies only. Never changes source videos."""
 import argparse, csv, datetime, json, os, queue, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 import hamin_gui
 
-VERSION = '2.2'
+VERSION = '2.3-beta'
 EXTS = {'.mov', '.mp4', '.m4v', '.avi', '.mkv', '.3gp', '.mts', '.m2ts'}
 BASE = Path(__file__).resolve().parent
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -157,7 +157,14 @@ def filter_for(v, quality):
         filters = ''
     big, small = (1920, 1080) if quality == '1080' else (1280, 720)
     # After auto rotation: respect orientation, never upscale, force even dimensions, CFR 30 fps.
-    filters += (f"scale=w='if(gte(iw,ih),min(iw,{big}),min(iw,{small}))':"
+    matrix = {'smpte170m': 'bt601', 'bt470bg': 'bt601', 'bt709': 'bt709',
+              'bt2020nc': 'bt2020'}.get(v.get('color_space'))
+    options = 'out_range=tv:'
+    if not hdr and matrix:
+        options += f'in_color_matrix={matrix}:out_color_matrix=bt709:'
+    if not hdr and v.get('color_range') == 'pc':
+        options += 'in_range=pc:'
+    filters += (f"scale={options}w='if(gte(iw,ih),min(iw,{big}),min(iw,{small}))':"
                 f"h='if(gte(iw,ih),min(ih,{small}),min(ih,{big}))':"
                 'force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=30,format=yuv420p,'
                 # FFmpeg 7.1+ and 9.x ignore output -color_primaries/-color_trc when frames are untagged.
@@ -255,8 +262,80 @@ def ensure_space(target, needed, reserve=200 * 1024 * 1024):
     return free
 
 
-def encode_args(src, tmp, v, a, quality, threads):
+def measure_frame(raw):
+    # Limited-range YUV420, exclude outer margins (bars and timestamps).
+    size = 160 * 90
+    if len(raw) != size * 3 // 2:
+        return None
+
+    def center(data, w, h):
+        return sorted(b for y in range(h//6, h-h//6)
+                      for b in data[y*w+w//8:y*w+w-w//8])
+
+    y = center(raw[:size], 160, 90)
+    u = center(raw[size:size+size//4], 80, 45)
+    v = center(raw[size+size//4:], 80, 45)
+    chroma = max(max(128-c[len(c)//20], c[-len(c)//20]-128) for c in (u, v))
+    return y[len(y)//100], y[-len(y)//100], chroma
+
+
+def choose_adjustment(samples):
+    # Require consistent evidence. One setting per clip prevents visible pumping.
+    if len(samples) < 3:
+        return 0, 0
+    if any(lo < 23 or hi > 228 or hi-lo < 48 or c < 5 or c > 48
+           for lo, hi, c in samples):
+        return 0, 0
+    flat = sum(42 <= lo and hi <= 209 and hi-lo <= 150 for lo, hi, c in samples)
+    muted = sum(8 <= c <= 25 for lo, hi, c in samples)
+    if flat * 4 < len(samples) * 3:
+        return 0, 0
+    return (8 if muted * 4 >= len(samples) * 3 else 0), 6
+
+
+def color_plan(src, v, duration_s, quality, threads, low_priority, manual):
+    if manual is not None:
+        sat, contrast = manual
+        if not all(isinstance(x, int) and -20 <= x <= 20 for x in manual):
+            raise ValueError('مقدار رنگ و کنتراست باید بین منفی و مثبت ۲۰ باشد')
+        mode = 'دستی'
+    else:
+        vf, hdr = filter_for(v, quality)
+        # Sample the same SDR representation used in the encode, before CFR.
+        vf = vf.split(',fps=30')[0] + ',format=yuv420p,scale=160:90'
+        samples = []
+        for pos in (.10, .30, .50, .70, .90):
+            cmd = [tool('ffmpeg'), '-v', 'error', '-nostdin', '-threads', str(threads),
+                   '-filter_threads', str(threads), '-ss', '%.4f' % (duration_s * pos),
+                   '-i', str(src), '-map', '0:%s' % v['index'], '-vf', vf,
+                   '-frames:v', '1', '-threads', '1', '-pix_fmt', 'yuv420p',
+                   '-f', 'rawvideo', 'pipe:1']
+            try:
+                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        creationflags=creationflags(low_priority), timeout=20)
+            except (OSError, subprocess.TimeoutExpired):
+                break
+            frame = measure_frame(result.stdout) if result.returncode == 0 else None
+            if frame:
+                samples.append(frame)
+        if len(samples) < 3:
+            return '', 'نمونه کافی نبود؛ بدون تقویت رنگ'
+        sat, contrast = choose_adjustment(samples)
+        mode = 'خودکار (%d نمونه)' % len(samples)
+    note = f'{mode} | اشباع {sat:+d}% | کنتراست {contrast:+d}%'
+    if not (sat or contrast):
+        return '', note
+    # Soft contrast curve with fixed video black/white; avoid clipping highlights.
+    y = 'clip((val-16)/219,0,1)'
+    curve = f"lutyuv=y='val+({contrast/100:.3f})*(val-125.5)*4*{y}*(1-{y})'"
+    if sat:
+        curve += f',hue=s={1+sat/100:.3f}'
+    return curve + ',', note
+
+
+def encode_args(src, tmp, v, a, quality, threads, enhancement=""):
     vf, hdr = filter_for(v, quality)
+    vf = vf.replace('setparams=', enhancement + 'setparams=')
     args = [tool('ffmpeg'), '-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
             '-threads', str(threads), '-filter_threads', str(threads), '-i', str(src), '-map', f"0:{v['index']}"]
     if a is not None:
@@ -368,7 +447,7 @@ def verify_output(in_info, out_info, path, quality, threads, low_priority=True):
             'input_video_duration': iv_d, 'input_audio_duration': ia_d, 'duration': d_out}
 
 
-def convert(src, dst, quality, threads=2, low_priority=True, stop=None, on_progress=None):
+def convert(src, dst, quality, threads=2, low_priority=True, stop=None, on_progress=None, manual=None):
     info = probe(src)
     vv, aa = videos(info), audios(info)
     if not vv:
@@ -385,12 +464,15 @@ def convert(src, dst, quality, threads=2, low_priority=True, stop=None, on_progr
     # Temporary directory: an incomplete file never becomes a finished MP4.
     with tempfile.TemporaryDirectory(prefix='.hamin-work-', dir=str(dst.parent)) as td:
         tmp = Path(td) / 'output.mp4'
-        args, hdr = encode_args(src, tmp, v, a, quality, threads)
+        fx, color_note = color_plan(src, v, in_dur, quality, threads, low_priority, manual)
+        args, hdr = encode_args(src, tmp, v, a, quality, threads, fx)
         run_progress(args, on_progress, low_priority)
         if on_progress:
             on_progress(in_dur)
         out = probe(tmp)
         check = verify_output(info, out, tmp, quality, threads, low_priority)
+        with tmp.open('rb+') as finished:
+            os.fsync(finished.fileno())
         # A stop request never drops this file: it is marked, verified and saved first.
         if dst.exists():
             return 'EXISTS', 'خروجی هنگام تبدیل ایجاد شد و تغییر نکرد.'
@@ -401,7 +483,7 @@ def convert(src, dst, quality, threads=2, low_priority=True, stop=None, on_progr
                 os.link(tmp, dst)
         except FileExistsError:
             return 'EXISTS', 'خروجی هنگام تبدیل ایجاد شد و تغییر نکرد.'
-    parts = ['تبدیل به H.264 هشت‌بیتی' + (' و HDR به SDR' if hdr else '')]
+    parts = [color_note, 'تبدیل به H.264 هشت‌بیتی' + (' و HDR به SDR' if hdr else '')]
     if len(aa) > 1 or len(vv) > 1:
         parts.append('فقط اولین مسیر تصویر و صدا انتخاب شد')
     sv, sa = check['start_v'], check['start_a']
@@ -466,7 +548,35 @@ def diagnose_batch(source, output, emit, stop=None):
     return rows
 
 
-def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pretest=True, on_progress=None):
+def fingerprint(path):
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+def load_resume(path):
+    done = {}
+    if path.exists():
+        with path.open('rb') as stream:
+            for line in stream:
+                try:
+                    record = json.loads(line.decode('utf-8'))
+                    if isinstance(record, dict) and isinstance(record.get('file'), str):
+                        done[record['file']] = record
+                except (UnicodeError, ValueError):
+                    continue  # interrupted last append
+    return done
+
+
+def remember(path, key, src_stamp, dst, settings):
+    record = dict(file=key, source=src_stamp, output=fingerprint(dst), settings=settings)
+    # A leading newline isolates a torn previous record after power loss.
+    with path.open('ab') as stream:
+        stream.write(('\n' + json.dumps(record) + '\n').encode('ascii'))
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pretest=True, on_progress=None, manual=None):
     if threads not in THREAD_CHOICES:
         threads = 2
     source, target = check_folders(source, target)
@@ -496,10 +606,50 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
         say(f'HAMIN Video Rescue {VERSION} | کیفیت: {quality}p | رشته‌ها: {threads} | '
             f'اولویت پایین: {"بله" if low_priority else "خیر"} | آزمایش خودکار سه فیلم اول: {"بله" if pretest else "خیر"}')
         say(f'تعداد ویدئوها: {len(files)}')
+        def out_path(p):
+            return target / p.relative_to(source).parent / (p.name + '.compatible.mp4')
+
+        journal = target / '.hamin-resume-v1.jsonl'
+        history = load_resume(journal)
+        settings = [quality, list(manual) if manual is not None else 'auto-v1']
+        existing, conflicts = {}, {}
+
+        def key(p):
+            return p.relative_to(source).as_posix()
+
+        def process(p, dst, progress):
+            stamp = fingerprint(p)
+            status, details = convert(p, dst, quality, threads, low_priority, stop, progress, manual)
+            if status == 'OK':
+                remember(journal, key(p), stamp, dst, settings)
+            return status, details
+
+        for p in files:
+            dst = out_path(p)
+            if not dst.is_file():
+                continue
+            record = history.get(key(p))
+            if record is None:
+                existing[p] = 'خروجی قدیمی بدون سابقه؛ بررسی نشده. برای تبدیل مجدد مقصد تازه انتخاب کنید.'
+            elif (record.get('source') != fingerprint(p) or record.get('output') != fingerprint(dst)
+                  or record.get('settings') != settings):
+                conflicts[p] = 'فایل یا تنظیمات تغییر کرده؛ برای جلوگیری از بازنویسی مقصد تازه انتخاب کنید.'
+            else:
+                existing[p] = 'قبلاً تکمیل شده؛ مشخصات فایل مطابق سابقه است.'
+        if conflicts:
+            say(f'تعارض با خروجی قبلی: {len(conflicts)} | مقصد تازه انتخاب کنید.')
+        if any(key(p) not in history for p in existing):
+            say('خروجی قدیمی بدون سابقه یافت شد. برای اصلاح مجدد، پوشه خروجی تازه انتخاب کنید.')
+        say(f'خروجی موجود (بدون بررسی مجدد): {len(existing)} | باقی‌مانده: {len(files)-len(existing)-len(conflicts)}')
         diags = {}
         total_dur = 0.0
         needed = 0
         for i, p in enumerate(files, 1):
+            if stop is not None and stop.is_set():
+                say('توقف در مرحله عیب‌یابی')
+                return counts
+            if p in existing or p in conflicts:
+                continue
             rec = diagnose(p)
             diags[p] = rec
             total_dur += rec['duration'] if rec['duration'] > 0 else 0.0
@@ -517,17 +667,14 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
             raise
         say(f'فضای لازم تقریبی: {fmt_size(needed)} | فضای خالی: {fmt_size(free)}')
 
-        def out_path(p):
-            return target / p.relative_to(source).parent / (p.name + '.compatible.mp4')
-
         with report.open('x', encoding='utf-8-sig', newline='') as f:
             w = csv.writer(f)
             w.writerow(['source', 'output', 'status', 'details'])
             f.flush()
             completed = 0.0
             pretest_kept = {}
-            if pretest and files:
-                tests = files[:3]
+            tests = [p for p in files if p not in existing and p not in conflicts][:3]
+            if pretest and tests:
                 say(f'آزمایش خودکار {len(tests)} فیلم اول:')
                 failed = False
                 created = []
@@ -537,7 +684,7 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
                     say(f'آزمایش [{j}/{len(tests)}] {p.name}')
                     dst = out_path(p)
                     try:
-                        st, note = convert(p, dst, quality, threads, low_priority, stop, None)
+                        st, note = process(p, dst, None)
                     except Exception as ex:
                         st, note = 'ERROR', str(ex)
                     if st == 'OK':
@@ -587,6 +734,12 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
             for i, p in enumerate(files, 1):
                 if stop is not None and stop.is_set():
                     break
+                if p in existing or p in conflicts:
+                    status = 'ERROR' if p in conflicts else 'EXISTS'
+                    counts[status] += 1
+                    w.writerow([str(p.relative_to(source)), str(out_path(p).relative_to(target)),
+                                status, conflicts.get(p) or existing[p]])
+                    continue
                 if p in pretest_kept:
                     continue
                 rec = diags[p]
@@ -599,7 +752,7 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
                         on_progress(min(0.999, (base + min(max(t, 0.0), dur)) / total_dur))
 
                 try:
-                    st, note = convert(p, dst, quality, threads, low_priority, stop, prog)
+                    st, note = process(p, dst, prog)
                 except Exception as ex:
                     st, note = 'ERROR', str(ex)
                 counts[st] += 1
@@ -638,7 +791,10 @@ def cli(argv=None):
     p.add_argument('--normal-priority', action='store_true')
     p.add_argument('--no-pretest', action='store_true')
     p.add_argument('--diagnose', action='store_true')
+    p.add_argument('--manual', type=int, nargs=2, metavar=('SATURATION', 'CONTRAST'))
     a = p.parse_args(argv)
+    if a.manual and any(abs(x) > 20 for x in a.manual):
+        p.error('--manual expects two percentages from -20 to 20')
     out = safe_print if sys.stdout else (lambda msg: None)
     stop = threading.Event()
     if a.diagnose:
@@ -661,7 +817,7 @@ def cli(argv=None):
 
         try:
             counts = batch(a.source, a.output, a.quality, out, stop, a.threads,
-                           not a.normal_priority, not a.no_pretest, prog)
+                           not a.normal_priority, not a.no_pretest, prog, a.manual)
         except Exception as ex:
             out('خطا: ' + str(ex))
             return 1
