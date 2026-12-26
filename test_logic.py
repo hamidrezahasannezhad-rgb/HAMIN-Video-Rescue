@@ -20,7 +20,7 @@ import hamin_video as hv
 
 class LogicTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(hv.VERSION, '2.2')
+        self.assertEqual(hv.VERSION, '2.3-beta')
 
     def test_filter_sdr(self):
         v = {'color_transfer': 'bt709', 'color_space': 'bt709'}
@@ -175,7 +175,7 @@ class LogicTests(unittest.TestCase):
         stop = hv.threading.Event()
         calls = []
 
-        def fake_convert(p, dst, quality, threads, low_priority, stop_, on_progress):
+        def fake_convert(p, dst, quality, threads, low_priority, stop_, on_progress, manual=None):
             calls.append(p.name)
             return convert(p, dst, calls, stop)
 
@@ -236,8 +236,24 @@ class LogicTests(unittest.TestCase):
                 counts2 = hv.batch(source, target, '1080', logs2.append, hv.threading.Event(), 2, True, True, None)
             # Existing outputs pass the pretest and are not converted again.
             self.assertEqual(counts2, {'OK': 0, 'ERROR': 0, 'EXISTS': 2})
-            self.assertEqual(again, ['1.mov', '2.mov', '1.mov', '2.mov'])
-            self.assertIn('تبدیل گروهی آغاز شد.', '\n'.join(logs2))
+            self.assertEqual(again, [])
+            dg.assert_not_called()
+
+    def test_color_guards(self):
+        flat = [(55, 186, 16)] * 5
+        self.assertEqual(hv.choose_adjustment(flat), (8, 6))
+        for frame in [(16, 235, 16), (50, 180, 0), (50, 180, 70), (85, 100, 8)]:
+            self.assertEqual(hv.choose_adjustment(flat[:4] + [frame]), (0, 0))
+
+    def test_torn_journal(self):
+        with tempfile.TemporaryDirectory() as td:
+            j, dst = Path(td)/'journal', Path(td)/'video'
+            dst.write_bytes(b'video')
+            hv.remember(j, 'first', [1, 2], dst, ['720', 'auto-v1'])
+            with j.open('ab') as f:
+                f.write(b'{"file":"lost')
+            hv.remember(j, 'next', [1, 3], dst, ['720', 'auto-v1'])
+            self.assertEqual(set(hv.load_resume(j)), {'first', 'next'})
 
     def test_failed_pretest_removes_its_outputs_and_aborts(self):
         with tempfile.TemporaryDirectory() as td:
