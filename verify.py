@@ -294,8 +294,9 @@ def test_full_batch(src):
     assert log.count('خروجی آزمایش‌شده حفظ شد و دوباره تبدیل نمی‌شود:') == 3, log[-1500:]
     assert 'آزمایش خودکار موفق بود. تبدیل گروهی آغاز شد.' in log
     for n, name in enumerate(list(OK_FILES)[:3], 1):
-        assert f'[{n}/13] {name}' not in log, f'pretest film converted again in the main loop: {name}'
-    assert '[4/13] 04 No Audio.avi' in log, log[-1500:]
+        # A main-loop line starts at the beginning of a line; diagnose lines start with 'عیب‌یابی'.
+        assert f'\n[{n}/13] {name}' not in log, f'pretest film converted again in the main loop: {name}'
+    assert '\n[4/13] 04 No Audio.avi' in log, log[-1500:]
     assert 'HAMIN Video Rescue 2.2 | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
     assert 'فضای لازم تقریبی:' in log and 'فضای خالی:' in log
     assert 'HLG HDR' in log and 'PQ HDR' in log and 'چرخش 90 درجه' in log
