@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tk GUI for HAMIN Video Rescue 2.0."""
+"""Tk GUI for HAMIN Video Rescue 2.2."""
 import queue, threading
 from pathlib import Path
 
