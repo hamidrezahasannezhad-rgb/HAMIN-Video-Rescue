@@ -124,18 +124,38 @@ def main():
         assert 'آزمایش خودکار 1 فیلم اول:' not in log2
         assert abs(bar_value(app['progressbar']) - 100.0) < 0.01
 
-        # Stop button: pressing it ends the batch without publishing a partial file.
+        # Stop button: the current file finishes, is verified and saved; later files do not start.
+        stop_src = work / 'src-stop'
+        stop_src.mkdir()
+        subprocess.run([ENC, '-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=8',
+                        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=8',
+                        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+                        str(stop_src / 'long1.mp4')], check=True)
+        subprocess.run([ENC, '-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=1.5',
+                        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=1.5',
+                        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+                        str(stop_src / 'long2.mp4')], check=True)
         out3 = work / 'out3'
+        app['src'].set(str(stop_src))
         app['dst'].set(str(out3))
         app['pretest'].set(False)
         app['quality'].set('720')
         app['start']()
+        assert pump(root, lambda: '[1/2] long1.mp4' in app['log'].get('1.0', 'end'), 60), 'first stop-test file did not start'
         app['stop'].set()
         assert pump(root, lambda: not app['is_running'](), 120), 'GUI stop run did not finish'
         root.update()
-        assert not (out3 / 'clip.mp4.compatible.mp4').exists(), 'output was published after stop'
+        first = out3 / 'long1.mp4.compatible.mp4'
+        assert first.is_file() and first.stat().st_size > 0, 'current file was not saved after stop'
+        r = subprocess.run([ENC, '-hide_banner', '-v', 'error', '-xerror', '-i', str(first), '-f', 'null', '-'],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        assert r.returncode == 0, 'saved file after stop is not readable: ' + r.stderr[-300:]
+        assert not (out3 / 'long2.mp4.compatible.mp4').exists(), 'next file started after stop'
         log3 = newest(out3, 'log-*.txt').read_text(encoding='utf-8')
-        assert 'توقف درخواست شد' in log3, log3
+        assert 'توقف درخواست شد' in log3 and 'پردازش فایل‌های بعدی انجام نشد' in log3, log3
+        assert 'موفق: ' in log3, log3
+        rep3 = read_report(newest(out3, 'report-*.csv'))
+        assert len(rep3) == 1 and rep3[0]['status'] == 'OK' and rep3[0]['source'] == 'long1.mp4', rep3
         print('GUI workflow tests passed')
     finally:
         mb.showerror = orig_showerror
