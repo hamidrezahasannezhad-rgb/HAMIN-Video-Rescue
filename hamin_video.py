@@ -475,6 +475,11 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
     target.mkdir(parents=True, exist_ok=True)
     files = list_inputs(source)
     stamp = f'{datetime.datetime.now():%Y%m%d-%H%M%S-%f}'
+    n = 1
+    while (target / f'log-{stamp}.txt').exists() or (target / f'report-{stamp}.csv').exists():
+        # The Windows clock is coarse; two runs can get the same stamp.
+        n += 1
+        stamp = f'{stamp.rsplit("~", 1)[0]}~{n}'
     report = target / f'report-{stamp}.csv'
     log_path = target / f'log-{stamp}.txt'
     counts = {'OK': 0, 'ERROR': 0, 'EXISTS': 0}
