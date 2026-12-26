@@ -156,7 +156,8 @@ class LogicTests(unittest.TestCase):
                 hv.check_folders(Path(td) / 'nope', Path(td) / 'o')
 
     def _fake_batch(self, td, names, convert):
-        source, target = Path(td) / 'src', Path(td) / 'out'
+        # resolve() gives the same long path form that check_folders() uses (Windows short paths differ).
+        source, target = (Path(td) / 'src').resolve(), (Path(td) / 'out').resolve()
         source.mkdir()
         files = []
         for n in names:
