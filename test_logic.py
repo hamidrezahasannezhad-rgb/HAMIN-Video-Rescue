@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Unit tests for HAMIN Video Rescue 2.1 logic. Run: python test_logic.py"""
+"""Unit tests for HAMIN Video Rescue 2.2 logic. Run: python test_logic.py"""
 import ctypes
 import os
 import subprocess
@@ -20,7 +20,7 @@ import hamin_video as hv
 
 class LogicTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(hv.VERSION, '2.1')
+        self.assertEqual(hv.VERSION, '2.2')
 
     def test_filter_sdr(self):
         v = {'color_transfer': 'bt709', 'color_space': 'bt709'}
@@ -64,9 +64,19 @@ class LogicTests(unittest.TestCase):
                 hv.filter_for(v, '1080')
 
     def test_estimate_required(self):
-        self.assertGreater(hv.estimate_required(60, '1080'), hv.estimate_required(60, '720'))
-        self.assertGreater(hv.estimate_required(60, '720'), 1024 * 1024)
+        # The estimate uses the real 20 Mbps video cap, the 192 kbps audio, a 15% margin and one MiB.
+        self.assertEqual(hv.VIDEO_MAXRATE, 20_000_000)
+        self.assertEqual(hv.AUDIO_BITRATE, 192_000)
+        for seconds, quality in ((60, '1080'), (60, '720'), (3600.5, '1080'), (15, '720')):
+            expected = int(seconds * (20_000_000 + 192_000) / 8 * 1.15) + 1024 * 1024
+            self.assertEqual(hv.estimate_required(seconds, quality), expected)
+        self.assertGreater(hv.estimate_required(60, '1080'), 1024 * 1024)
         self.assertEqual(hv.estimate_required(0, '1080'), 1024 * 1024)
+        self.assertEqual(hv.estimate_required(-5, '1080'), 1024 * 1024)
+        # An hour of video must be estimated above the real 20 Mbps ceiling, not the old 12 Mbps one.
+        hour = hv.estimate_required(3600, '1080')
+        self.assertGreater(hour, 3600 * 20_000_000 / 8)
+        self.assertGreater(hour, int(3600 * (20_000_000 + 192_000) / 8))
 
     def test_disk_space_check(self):
         usage = namedtuple('usage', 'total used free')
@@ -95,6 +105,9 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(args[args.index('-r') + 1], '30')
         self.assertEqual(args[args.index('-profile:v') + 1], 'high')
         self.assertEqual(args[args.index('-level:v') + 1], '4.0')
+        self.assertEqual(args[args.index('-maxrate') + 1], '20M')
+        self.assertEqual(args[args.index('-bufsize') + 1], '40M')
+        self.assertEqual(hv.VIDEO_MAXRATE, 20_000_000)
         self.assertEqual(args[args.index('-video_track_timescale') + 1], '30000')
         self.assertIn('+faststart', args)
         self.assertNotIn('-avoid_negative_ts', args)
@@ -141,6 +154,153 @@ class LogicTests(unittest.TestCase):
                     hv.check_folders(s, bad)
             with self.assertRaises(ValueError):
                 hv.check_folders(Path(td) / 'nope', Path(td) / 'o')
+
+    def _fake_batch(self, td, names, convert):
+        source, target = Path(td) / 'src', Path(td) / 'out'
+        source.mkdir()
+        files = []
+        for n in names:
+            p = source / n
+            p.write_bytes(b'x')
+            files.append(p)
+
+        def diag(p):
+            return {'file': str(p), 'ok': True, 'issues': [], 'notes': [], 'summary': 'SDR H264',
+                    'duration': 2.0, 'video_duration': 2.0, 'audio_duration': 2.0, 'has_audio': True,
+                    'vfr': False, 'hdr': False, 'color_transfer': 'bt709', 'rotation': 0, 'codec': 'h264',
+                    'pix_fmt': 'yuv420p', 'width': 640, 'height': 360}
+
+        logs = []
+        stop = hv.threading.Event()
+        calls = []
+
+        def fake_convert(p, dst, quality, threads, low_priority, stop_, on_progress):
+            calls.append(p.name)
+            return convert(p, dst, calls, stop)
+
+        with mock.patch.object(hv, 'list_inputs', return_value=files), \
+                mock.patch.object(hv, 'diagnose', side_effect=diag), \
+                mock.patch.object(hv, 'tool', return_value='ffmpeg'), \
+                mock.patch.object(hv, 'convert', side_effect=fake_convert):
+            counts = hv.batch(source, target, '1080', logs.append, stop, 2, True, True, None)
+        return source, target, files, calls, counts, logs, stop
+
+    def test_pretest_outputs_are_kept_and_not_converted_again(self):
+        with tempfile.TemporaryDirectory() as td:
+            def ok(p, dst, calls, stop):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(b'mp4:' + p.name.encode('utf-8'))
+                return 'OK', 'بررسی شد'
+            source, target, files, calls, counts, logs, _ = self._fake_batch(
+                td, ['1.mov', '2.mov', '3.mov', '4.mov', '5.mov'], ok)
+            # Each file is converted exactly once: the three pretest files are not converted again.
+            self.assertEqual(calls, ['1.mov', '2.mov', '3.mov', '4.mov', '5.mov'])
+            self.assertEqual(counts, {'OK': 5, 'ERROR': 0, 'EXISTS': 0})
+            for n in ('1.mov', '2.mov', '3.mov', '4.mov', '5.mov'):
+                self.assertTrue((target / (n + '.compatible.mp4')).is_file())
+            log_text = '\n'.join(logs)
+            self.assertEqual(log_text.count('آزمایش موفق:'), 3)
+            self.assertIn('تبدیل گروهی آغاز شد.', log_text)
+            self.assertNotIn('\n[1/5] 1.mov', log_text)
+            self.assertNotIn('\n[2/5] 2.mov', log_text)
+            self.assertNotIn('\n[3/5] 3.mov', log_text)
+            self.assertIn('\n[4/5] 4.mov', log_text)
+            self.assertIn('\n[5/5] 5.mov', log_text)
+            report = next(target.glob('report-*.csv'))
+            rows = report.read_text(encoding='utf-8-sig').splitlines()
+            self.assertEqual(len(rows), 6)  # header + 5 files
+            for row in rows[1:4]:
+                self.assertIn(',OK,', row)
+                self.assertIn('حفظ شد', row)
+            self.assertTrue('پایان | موفق 5 | خطا 0 | موجود 0' in logs[-1])
+
+    def test_pretest_rerun_does_not_fail_on_existing_outputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            def ok(p, dst, calls, stop):
+                if dst.exists():
+                    return 'EXISTS', 'موجود'
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(b'mp4')
+                return 'OK', 'بررسی شد'
+            source, target, files, calls, counts, logs, _ = self._fake_batch(td, ['1.mov', '2.mov'], ok)
+            self.assertEqual(counts, {'OK': 2, 'ERROR': 0, 'EXISTS': 0})
+            again = []
+            with mock.patch.object(hv, 'list_inputs', return_value=files), \
+                    mock.patch.object(hv, 'diagnose') as dg, \
+                    mock.patch.object(hv, 'tool', return_value='ffmpeg'), \
+                    mock.patch.object(hv, 'convert', side_effect=lambda p, dst, *a: (
+                        again.append(p.name), ('EXISTS', 'موجود'))[1]):
+                dg.side_effect = lambda p: {'duration': 2.0, 'issues': [], 'notes': [], 'summary': 'SDR'}
+                logs2 = []
+                counts2 = hv.batch(source, target, '1080', logs2.append, hv.threading.Event(), 2, True, True, None)
+            # Existing outputs pass the pretest and are not converted again.
+            self.assertEqual(counts2, {'OK': 0, 'ERROR': 0, 'EXISTS': 2})
+            self.assertEqual(again, ['1.mov', '2.mov', '1.mov', '2.mov'])
+            self.assertIn('تبدیل گروهی آغاز شد.', '\n'.join(logs2))
+
+    def test_failed_pretest_removes_its_outputs_and_aborts(self):
+        with tempfile.TemporaryDirectory() as td:
+            def first_ok_second_fail(p, dst, calls, stop):
+                if p.name == '2.mov':
+                    return 'ERROR', 'خراب'
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(b'mp4')
+                return 'OK', 'بررسی شد'
+            source, target, files, calls, counts, logs, _ = self._fake_batch(
+                td, ['1.mov', '2.mov', '3.mov'], first_ok_second_fail)
+            self.assertEqual(calls, ['1.mov', '2.mov', '3.mov'])
+            self.assertEqual(counts, {'OK': 0, 'ERROR': 1, 'EXISTS': 0})
+            self.assertFalse((target / '1.mov.compatible.mp4').exists())
+            self.assertFalse((target / '3.mov.compatible.mp4').exists())
+            self.assertIn('تبدیل گروهی آغاز نشد', '\n'.join(logs))
+            report = next(target.glob('report-*.csv')).read_text(encoding='utf-8-sig').splitlines()
+            self.assertEqual(len(report), 2)
+            self.assertIn('2.mov', report[1])
+            self.assertIn(',ERROR,', report[1])
+
+    def test_stop_after_current_file_keeps_finished_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            def ok_then_stop(p, dst, calls, stop):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(b'mp4')
+                if p.name == '2.mov':
+                    stop.set()  # user presses Stop while this file is being converted
+                return 'OK', 'بررسی شد'
+            source, target, files, calls, counts, logs, stop = self._fake_batch(
+                td, ['1.mov', '2.mov', '3.mov', '4.mov'], ok_then_stop)
+            # Pretest files 1 and 2; after 2 finishes and is saved, the batch does not continue.
+            self.assertEqual(calls, ['1.mov', '2.mov'])
+            self.assertEqual(counts, {'OK': 2, 'ERROR': 0, 'EXISTS': 0})
+            self.assertTrue((target / '1.mov.compatible.mp4').is_file())
+            self.assertTrue((target / '2.mov.compatible.mp4').is_file())
+            self.assertFalse((target / '3.mov.compatible.mp4').exists())
+            self.assertFalse((target / '4.mov.compatible.mp4').exists())
+            self.assertIn('توقف درخواست شد', '\n'.join(logs))
+
+    def test_stop_in_main_loop_finishes_current_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            def ok_then_stop(p, dst, calls, stop):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(b'mp4')
+                if p.name == '4.mov':
+                    stop.set()
+                return 'OK', 'بررسی شد'
+            source, target, files, calls, counts, logs, stop = self._fake_batch(
+                td, ['1.mov', '2.mov', '3.mov', '4.mov', '5.mov'], ok_then_stop)
+            self.assertEqual(calls, ['1.mov', '2.mov', '3.mov', '4.mov'])
+            self.assertEqual(counts, {'OK': 4, 'ERROR': 0, 'EXISTS': 0})
+            self.assertTrue((target / '4.mov.compatible.mp4').is_file())
+            self.assertFalse((target / '5.mov.compatible.mp4').exists())
+            log_text = '\n'.join(logs)
+            self.assertIn('توقف درخواست شد', log_text)
+            self.assertIn('پردازش فایل‌های بعدی انجام نشد', log_text)
+
+    def test_convert_has_no_stop_abort(self):
+        # convert() must finish, verify and save the current file even when stop is set.
+        import inspect
+        src = inspect.getsource(hv.convert)
+        self.assertNotIn('stop.is_set()', src)
+        self.assertIn('verify_output', src)
 
     def test_diagnose_fields_without_ffmpeg(self):
         rec = hv.diagnose(tempfile.gettempdir() + '/does-not-exist-hamin.mov')
