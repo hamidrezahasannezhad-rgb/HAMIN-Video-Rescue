@@ -75,7 +75,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: HAMIN-Windows-2.1-logs
+          name: HAMIN-Windows-2.2-logs
           path: |
             unit-log.txt
             build-log.txt
@@ -88,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: HAMIN-Windows-2.1
+          name: HAMIN-Windows-2.2
           path: dist/HAMIN-Video-Rescue.exe
           if-no-files-found: error
           compression-level: 0
@@ -98,4 +98,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ inputs.tag }}" dist/HAMIN-Video-Rescue.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.1 | Windows 10 x64" --notes "HAMIN Video Rescue 2.1 for Windows 10 x64 (64-bit). Built from hamin_video.py and hamin_gui.py with Python 3.12, PyInstaller and the latest full FFmpeg build (FFmpeg and FFprobe are inside the EXE). Same code as the automated test run on Windows Server 2022 in this workflow: unit tests, end-to-end tests of the EXE and GUI workflow tests all passed. Not tested on a physical Windows 10 laptop, on Windows 7 or 8, with a real iPhone 13 video, or on a real TV. See README for features, test details and limits."
+          gh release create "${{ inputs.tag }}" dist/HAMIN-Video-Rescue.exe --target "${{ github.sha }}" --title "HAMIN Video Rescue 2.2 | Windows 10 x64" --notes "HAMIN Video Rescue 2.2 for Windows 10 x64 (64-bit). Built from hamin_video.py and hamin_gui.py with Python 3.12, PyInstaller and the latest full FFmpeg build (FFmpeg and FFprobe are inside the EXE). Same code as the automated test run on Windows Server 2022 in this workflow: unit tests, end-to-end tests of the EXE and GUI workflow tests all passed. Not tested on a physical Windows 10 laptop, on Windows 7 or 8, with a real iPhone 13 video, or on a real TV. The automatic pretest of the first three films keeps its outputs, the disk-space estimate uses the real 20 Mbps cap, and Stop finishes, verifies and saves the current file before it stops. See README for features, test details and limits."
