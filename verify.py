@@ -279,14 +279,24 @@ def test_full_batch(src):
         assert r['output'].replace('\\', '/') == name + '.compatible.mp4', r['output']
         assert 'عیب‌یابی: ' in r['details'] and 'زمان‌بندی خروجی بررسی شد' in r['details'], r['details']
         assert (out / (name + '.compatible.mp4')).is_file()
+    # The three pretest films keep their outputs and are not converted a second time.
+    for name in list(OK_FILES)[:3]:
+        assert 'خروجی آزمایش‌شده حفظ شد' in by[name]['details'], by[name]['details']
+        assert 'آزمایش خودکار موفق' in by[name]['details'], by[name]['details']
+    for name in list(OK_FILES)[3:]:
+        assert 'خروجی آزمایش‌شده حفظ شد' not in by[name]['details'], by[name]['details']
     for name in ERR_FILES:
         assert by[name]['status'] == 'ERROR', by[name]
         assert not (out / (name + '.compatible.mp4')).exists()
     assert 'ویژگی رنگ ویدئو نامشخص' in by['07 Unknown Color.mkv']['details']
     assert 'آزمایش خودکار 3 فیلم اول:' in log, log[-1500:]
     assert log.count('آزمایش موفق:') == 3, log[-1500:]
+    assert log.count('خروجی آزمایش‌شده حفظ شد و دوباره تبدیل نمی‌شود:') == 3, log[-1500:]
     assert 'آزمایش خودکار موفق بود. تبدیل گروهی آغاز شد.' in log
-    assert 'HAMIN Video Rescue 2.1 | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
+    for n, name in enumerate(list(OK_FILES)[:3], 1):
+        assert f'[{n}/13] {name}' not in log, f'pretest film converted again in the main loop: {name}'
+    assert '[4/13] 04 No Audio.avi' in log, log[-1500:]
+    assert 'HAMIN Video Rescue 2.2 | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
     assert 'فضای لازم تقریبی:' in log and 'فضای خالی:' in log
     assert 'HLG HDR' in log and 'PQ HDR' in log and 'چرخش 90 درجه' in log
     assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-')], 'temporary folder left behind'
@@ -320,11 +330,13 @@ def test_full_batch(src):
         assert 'خروجی موجود بدون تغییر باقی ماند' in by2[name]['details']
     for name in ERR_FILES:
         assert by2[name]['status'] == 'ERROR', by2[name]
+    log2 = newest(out, 'log-*.txt').read_text(encoding='utf-8')
+    assert 'آزمایش خودکار موفق بود. تبدیل گروهی آغاز شد.' in log2, log2[-1500:]
     for p in out.iterdir():
         if p.name in mtimes:
             assert p.stat().st_mtime_ns == mtimes[p.name], 'existing output was changed: ' + p.name
     assert snapshot(src) == before, 'source files changed after rerun'
-    print('PASS full batch 1080p: 10 OK, 2 ERROR, pretest, reports, source integrity, EXISTS guard, HDR, formats, sync')
+    print('PASS full batch 1080p: 10 OK, 2 ERROR, pretest kept, reports, source integrity, EXISTS guard, HDR, formats, sync')
 
 
 def test_720_threads(src):
@@ -377,12 +389,13 @@ def test_pretest_failure(src):
     assert rc == 1, rc
     log = newest(out, 'log-*.txt').read_text(encoding='utf-8')
     assert 'آزمایش ناموفق: 1 Bad.mov' in log and 'تبدیل گروهی آغاز نشد' in log, log
-    assert not (out / '2 Good.mp4.compatible.mp4').exists(), 'batch continued after failed pretest'
+    assert not (out / '2 Good.mp4.compatible.mp4').exists(), 'output of a failed pretest was left behind'
+    assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-')], 'temporary folder left behind'
     rep = read_report(newest(out, 'report-*.csv'))
     assert len(rep) == 1 and rep[0]['status'] == 'ERROR' and rep[0]['source'].replace('\\', '/') == '1 Bad.mov', rep
     assert 'آزمایش خودکار ناموفق' in rep[0]['details']
     assert snapshot(s) == before
-    print('PASS failed pretest stops the batch before any output')
+    print('PASS failed pretest removes its outputs and stops the batch')
 
 
 def test_guards(src):
