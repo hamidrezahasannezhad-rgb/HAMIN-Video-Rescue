@@ -20,7 +20,7 @@
 
 نسخهٔ سازگاری با Python 3.8.10، PyInstaller 5.13.2، FFmpeg 6.1.1 و فایل‌های UCRT ساخته شده تا روی ویندوز ۷ SP1 و ۸ هم اجرا شود. اگر ویندوز ۱۰ یا ۱۱ دارید، نسخهٔ اول را بردارید.
 
-نسخه‌های قبلی (build-1 تا build-5، legacy-2 تا legacy-4 و v2.0-win10/v2.0-win7-8 و v2.1-win10/v2.1-win7-8) حذف نشده‌اند و در [صفحهٔ Releases](https://github.com/hamidrezahasannezhad-rgb/HAMIN-Video-Rescue/releases) باقی مانده‌اند.
+ریلیزهای قدیمی (build-1 تا build-5، legacy-2 تا legacy-4 و v2.0-win10/v2.0-win7-8) حذف شده‌اند. در [صفحهٔ Releases](https://github.com/hamidrezahasannezhad-rgb/HAMIN-Video-Rescue/releases) فقط نسخه‌های ۲٫۲ و ۲٫۱ برای هر دو ویندوز باقی مانده‌اند.
 
 ## قابلیت‌های نسخهٔ ۲.۲
 
