@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""HAMIN Video Rescue 2.1. Converts copies only. Never changes source videos."""
+"""HAMIN Video Rescue 2.2. Converts copies only. Never changes source videos."""
 import argparse, csv, datetime, json, os, queue, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 import hamin_gui
 
-VERSION = '2.1'
+VERSION = '2.2'
 EXTS = {'.mov', '.mp4', '.m4v', '.avi', '.mkv', '.3gp', '.mts', '.m2ts'}
 BASE = Path(__file__).resolve().parent
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -14,6 +14,11 @@ AUDIO_FILTER = 'aresample=async=1:first_pts=0'
 TOL_DURATION = 0.25
 TOL_START = 0.12
 THREAD_CHOICES = (2, 4)
+# Real encoder limits. The disk-space estimate must use the same video cap as encode_args.
+VIDEO_MAXRATE = 20_000_000
+AUDIO_BITRATE = 192_000
+SPACE_MARGIN = 1.15
+SPACE_MIN = 1024 * 1024
 
 
 def creationflags(low_priority=True):
@@ -230,8 +235,10 @@ def diagnose(p):
 
 
 def estimate_required(duration_seconds, quality):
-    vbit = 12000000 if quality == '1080' else 6000000
-    return int(max(float(duration_seconds), 0.0) * (vbit + 192000) / 8 * 1.15) + 1024 * 1024
+    # Worst case for either quality: video up to the real 20 Mbps encoder cap plus 192 kbps audio,
+    # then a 15% safety margin and one extra MiB.
+    seconds = max(float(duration_seconds), 0.0)
+    return int(seconds * (VIDEO_MAXRATE + AUDIO_BITRATE) / 8 * SPACE_MARGIN) + SPACE_MIN
 
 
 def fmt_size(n):
@@ -255,7 +262,8 @@ def encode_args(src, tmp, v, a, quality, threads):
     if a is not None:
         args += ['-map', f"0:{a['index']}", '-af', AUDIO_FILTER]
     args += ['-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-profile:v', 'high', '-level:v', '4.0',
-             '-maxrate', '20M', '-bufsize', '40M', '-g', '60', '-threads', str(threads), '-pix_fmt', 'yuv420p',
+             '-maxrate', f'{VIDEO_MAXRATE // 1_000_000}M', '-bufsize', f'{2 * VIDEO_MAXRATE // 1_000_000}M',
+             '-g', '60', '-threads', str(threads), '-pix_fmt', 'yuv420p',
              '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
              '-r', '30', '-fps_mode', 'cfr', '-video_track_timescale', '30000']
     if a is not None:
@@ -379,14 +387,11 @@ def convert(src, dst, quality, threads=2, low_priority=True, stop=None, on_progr
         tmp = Path(td) / 'output.mp4'
         args, hdr = encode_args(src, tmp, v, a, quality, threads)
         run_progress(args, on_progress, low_priority)
-        if stop is not None and stop.is_set():
-            raise RuntimeError('تبدیل پیش از ثبت خروجی لغو شد.')
         if on_progress:
             on_progress(in_dur)
         out = probe(tmp)
         check = verify_output(info, out, tmp, quality, threads, low_priority)
-        if stop is not None and stop.is_set():
-            raise RuntimeError('تبدیل پیش از ثبت خروجی لغو شد.')
+        # A stop request never drops this file: it is marked, verified and saved first.
         if dst.exists():
             return 'EXISTS', 'خروجی هنگام تبدیل ایجاد شد و تغییر نکرد.'
         try:
@@ -515,32 +520,60 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
             w.writerow(['source', 'output', 'status', 'details'])
             f.flush()
             completed = 0.0
+            pretest_kept = {}
             if pretest and files:
                 tests = files[:3]
                 say(f'آزمایش خودکار {len(tests)} فیلم اول:')
                 failed = False
-                with tempfile.TemporaryDirectory(prefix='.hamin-test-', dir=str(target)) as td:
-                    for j, p in enumerate(tests, 1):
-                        say(f'آزمایش [{j}/{len(tests)}] {p.name}')
-                        tpath = Path(td) / f'test-{j}.mp4'
-                        try:
-                            st, note = convert(p, tpath, quality, threads, low_priority, stop, None)
-                        except Exception as ex:
-                            st, note = 'ERROR', str(ex)
-                        if st == 'OK':
-                            say(f'آزمایش موفق: {p.name}')
-                        else:
-                            failed = True
-                            counts['ERROR'] += 1
-                            dst = out_path(p)
-                            w.writerow([str(p.relative_to(source)), str(dst.relative_to(target)), 'ERROR',
-                                        'آزمایش خودکار ناموفق: ' + note])
-                            f.flush()
-                            say(f'آزمایش ناموفق: {p.name} | {note[:250]}')
+                created = []
+                for j, p in enumerate(tests, 1):
+                    if stop is not None and stop.is_set():
+                        break
+                    say(f'آزمایش [{j}/{len(tests)}] {p.name}')
+                    dst = out_path(p)
+                    try:
+                        st, note = convert(p, dst, quality, threads, low_priority, stop, None)
+                    except Exception as ex:
+                        st, note = 'ERROR', str(ex)
+                    if st == 'OK':
+                        created.append(dst)
+                        pretest_kept[p] = note
+                        say(f'آزمایش موفق: {p.name}')
+                    elif st == 'EXISTS':
+                        say(f'خروجی این فیلم از قبل موجود است و دوباره ساخته نشد: {p.name}')
+                    else:
+                        failed = True
+                        counts['ERROR'] += 1
+                        w.writerow([str(p.relative_to(source)), str(dst.relative_to(target)), 'ERROR',
+                                    'آزمایش خودکار ناموفق: ' + note])
+                        f.flush()
+                        say(f'آزمایش ناموفق: {p.name} | {note[:250]}')
                 if failed:
+                    # The pretest did not pass: remove the outputs this pretest created.
+                    for path in created:
+                        try:
+                            path.unlink()
+                        except OSError:
+                            pass
                     say('آزمایش خودکار ناموفق بود. تبدیل گروهی آغاز نشد. مشکل را بررسی کنید.')
                     say(f"پایان | موفق {counts['OK']} | خطا {counts['ERROR']} | موجود {counts['EXISTS']} | گزارش: {report.name}")
                     return counts
+                # The whole pretest passed: keep its outputs and do not convert those files again.
+                for p in tests:
+                    if p not in pretest_kept:
+                        continue
+                    rec = diags[p]
+                    dur = max(rec['duration'], 0.0)
+                    dst = out_path(p)
+                    counts['OK'] += 1
+                    w.writerow([str(p.relative_to(source)), str(dst.relative_to(target)), 'OK',
+                                'عیب‌یابی: ' + rec['summary'] + ' | آزمایش خودکار موفق؛ خروجی آزمایش‌شده حفظ شد | '
+                                + pretest_kept[p]])
+                    f.flush()
+                    completed += dur
+                    if on_progress and total_dur > 0:
+                        on_progress(min(0.999, completed / total_dur))
+                    say(f'خروجی آزمایش‌شده حفظ شد و دوباره تبدیل نمی‌شود: {p.name}')
                 if stop is not None and stop.is_set():
                     say('توقف درخواست شد. تبدیل گروهی آغاز نشد.')
                     say(f"پایان | موفق {counts['OK']} | خطا {counts['ERROR']} | موجود {counts['EXISTS']} | گزارش: {report.name}")
@@ -549,6 +582,8 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
             for i, p in enumerate(files, 1):
                 if stop is not None and stop.is_set():
                     break
+                if p in pretest_kept:
+                    continue
                 rec = diags[p]
                 dur = max(rec['duration'], 0.0)
                 dst = out_path(p)
