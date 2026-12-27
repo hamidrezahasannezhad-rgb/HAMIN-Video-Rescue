@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tk GUI for HAMIN Video Rescue 2.2."""
+"""Tk GUI for HAMIN Video Rescue 2.3 beta."""
 import queue, threading
 from pathlib import Path
 
@@ -56,7 +56,7 @@ def build_gui(root):
         for slider in scales:
             slider.config(state='normal' if mode.get() == 'manual' and not state['running'] else 'disabled')
 
-    for label, value in [('خودکار برای هر فیلم', 'auto'), ('دستی برای کل صف', 'manual')]:
+    for label, value in [('رنگ و کنتراست خودکار هر فیلم', 'auto'), ('دستی کل صف', 'manual')]:
         button = ttk.Radiobutton(colors, text=label, variable=mode, value=value, command=update_colors)
         button.pack(side='right', padx=4)
         radios.append(button)
