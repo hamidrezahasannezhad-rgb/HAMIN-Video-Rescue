@@ -297,7 +297,7 @@ def test_full_batch(src):
         # A main-loop line starts at the beginning of a line; diagnose lines start with 'عیب‌یابی'.
         assert f'\n[{n}/13] {name}' not in log, f'pretest film converted again in the main loop: {name}'
     assert '\n[4/13] 04 No Audio.avi' in log, log[-1500:]
-    assert 'HAMIN Video Rescue 2.2 | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
+    assert 'HAMIN Video Rescue 2.3-beta | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
     assert 'فضای لازم تقریبی:' in log and 'فضای خالی:' in log
     assert 'HLG HDR' in log and 'PQ HDR' in log and 'چرخش 90 درجه' in log
     assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-')], 'temporary folder left behind'
@@ -328,11 +328,11 @@ def test_full_batch(src):
     by2 = {r['source'].replace('\\', '/'): r for r in rep2}
     for name in OK_FILES:
         assert by2[name]['status'] == 'EXISTS', (name, by2[name])
-        assert 'خروجی موجود بدون تغییر باقی ماند' in by2[name]['details']
+        assert 'قبلاً تکمیل شده؛ مشخصات فایل مطابق سابقه است.' in by2[name]['details']
     for name in ERR_FILES:
         assert by2[name]['status'] == 'ERROR', by2[name]
     log2 = newest(out, 'log-*.txt').read_text(encoding='utf-8')
-    assert 'آزمایش خودکار موفق بود. تبدیل گروهی آغاز شد.' in log2, log2[-1500:]
+    assert 'ادامه از سابقه؛ آزمایش قبلی تکرار نشد.' in log2, log2[-1500:]
     for p in out.iterdir():
         if p.name in mtimes:
             assert p.stat().st_mtime_ns == mtimes[p.name], 'existing output was changed: ' + p.name
