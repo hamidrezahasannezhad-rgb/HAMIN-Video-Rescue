@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tk GUI for HAMIN Video Rescue 2.3 beta."""
+"""Tk GUI for HAMIN Video Rescue 2.4 beta."""
 import queue, threading
 from pathlib import Path
 
@@ -10,7 +10,7 @@ def build_gui(root):
     from tkinter import ttk, filedialog, messagebox
     from hamin_video import batch, check_folders, diagnose_batch, fa_digits
     import re
-    root.title('HAMIN Video Rescue  2.3  |  آرشیو فیلم‌های حامین')
+    root.title('HAMIN Video Rescue  2.4  |  آرشیو فیلم‌های حامین')
     root.geometry('960x%d' % min(742, max(610, root.winfo_screenheight()-88)))
     root.minsize(826, 596)
     src, dst = tk.StringVar(), tk.StringVar()
@@ -62,7 +62,7 @@ def build_gui(root):
         header.create_polygon(26,13,26,55,60,34,fill=mint,outline='')
         header.create_polygon(26,13,26,34,45,25,fill=blue,outline='')
         header.create_text(74,24,text='HAMIN',anchor='w',font=('Segoe UI',-25,'bold'),fill=ink)
-        header.create_text(75,49,text='VIDEO RESCUE   /   2.3',anchor='w',font=('Segoe UI',-11,'bold'),fill=mint)
+        header.create_text(75,49,text='VIDEO RESCUE   /   2.4',anchor='w',font=('Segoe UI',-11,'bold'),fill=mint)
         header.create_text(w-22,22,text='آرشیو فیلم‌های حامین',anchor='e',font=('Segoe UI',-23,'bold'),fill=ink)
         header.create_text(w-22,49,text='تبدیل روی نسخهٔ جداگانه  •  فیلم‌های اصلی دست‌نخورده می‌مانند',anchor='e',font=ui,fill=dim)
     header.bind('<Configure>', draw)
