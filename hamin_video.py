@@ -681,7 +681,10 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
             f.flush()
             completed = 0.0
             pretest_kept = {}
-            tests = [p for p in files if p not in existing and p not in conflicts][:3]
+            # Completed pretest files count on resume. Do not turn later errors into a startup failure.
+            tests = [p for p in files[:3] if p not in existing and p not in conflicts]
+            if pretest and not tests and existing:
+                say('ادامه از سابقه؛ آزمایش قبلی تکرار نشد.')
             if pretest and tests:
                 say(f'آزمایش خودکار {len(tests)} فیلم اول:')
                 failed = False
