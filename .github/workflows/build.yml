@@ -1,7 +1,7 @@
 name: Windows
 on:
   push:
-    branches: ['build/windows-2.3-beta-tv']
+    branches: ['build/windows-2.4-hlg']
   workflow_dispatch:
     inputs:
       tag:
@@ -75,7 +75,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: HAMIN-Windows-2.3-beta-logs
+          name: HAMIN-Windows-2.4-beta-logs
           path: |
             unit-log.txt
             build-log.txt
@@ -88,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: HAMIN-Windows-2.3-beta
+          name: HAMIN-Windows-2.4-beta
           path: dist/HAMIN-Video-Rescue.exe
           if-no-files-found: error
           compression-level: 0
