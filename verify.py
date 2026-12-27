@@ -300,7 +300,7 @@ def test_full_batch(src):
     assert 'HAMIN Video Rescue 2.3-beta | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
     assert 'فضای لازم تقریبی:' in log and 'فضای خالی:' in log
     assert 'HLG HDR' in log and 'PQ HDR' in log and 'چرخش 90 درجه' in log
-    assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-')], 'temporary folder left behind'
+    assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-') and not (p.is_file() and p.name == '.hamin-resume-v1.jsonl')], 'temporary folder left behind'
     assert snapshot(src) == before, 'source files changed'
     for name, spec in OK_FILES.items():
         path = out / (name + '.compatible.mp4')
@@ -321,6 +321,7 @@ def test_full_batch(src):
     # Only the first audio track (300 Hz) is kept from the multi-track file.
     zc = zero_crossings(out / ('05 Multi Tracks.mkv.compatible.mp4'))
     assert 400 <= zc <= 900, zc
+    assert (out / '.hamin-resume-v1.jsonl').stat().st_size > 0
     mtimes = {p.name: p.stat().st_mtime_ns for p in out.iterdir()}
     rc2 = run_exe(['--source', src, '--output', out])
     assert rc2 == 1, rc2
@@ -391,7 +392,7 @@ def test_pretest_failure(src):
     log = newest(out, 'log-*.txt').read_text(encoding='utf-8')
     assert 'آزمایش ناموفق: 1 Bad.mov' in log and 'تبدیل گروهی آغاز نشد' in log, log
     assert not (out / '2 Good.mp4.compatible.mp4').exists(), 'output of a failed pretest was left behind'
-    assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-')], 'temporary folder left behind'
+    assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-') and not (p.is_file() and p.name == '.hamin-resume-v1.jsonl')], 'temporary folder left behind'
     rep = read_report(newest(out, 'report-*.csv'))
     assert len(rep) == 1 and rep[0]['status'] == 'ERROR' and rep[0]['source'].replace('\\', '/') == '1 Bad.mov', rep
     assert 'آزمایش خودکار ناموفق' in rep[0]['details']
