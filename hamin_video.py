@@ -149,12 +149,6 @@ def filter_for(v, quality):
     problem = color_problem(v)
     if problem:
         raise RuntimeError(problem)
-    if hdr:
-        # Convert HLG / PQ HDR (including Dolby Vision profile 8 phone video) to SDR bt709.
-        filters = ('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=2,'
-                   'zscale=t=bt709:m=bt709:r=tv,format=yuv420p,')
-    else:
-        filters = ''
     big, small = (1920, 1080) if quality == '1080' else (1280, 720)
     # After auto rotation: respect orientation, never upscale, force even dimensions, CFR 30 fps.
     matrix = {'smpte170m': 'bt601', 'bt470bg': 'bt601', 'bt709': 'bt709',
@@ -164,11 +158,21 @@ def filter_for(v, quality):
         options += f'in_color_matrix={matrix}:out_color_matrix=bt709:'
     if not hdr and v.get('color_range') == 'pc':
         options += 'in_range=pc:'
-    filters += (f"scale={options}w='if(gte(iw,ih),min(iw,{big}),min(iw,{small}))':"
-                f"h='if(gte(iw,ih),min(ih,{small}),min(ih,{big}))':"
-                'force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=30,format=yuv420p,'
-                # FFmpeg 7.1+ and 9.x ignore output -color_primaries/-color_trc when frames are untagged.
-                'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv')
+    resize = (f"scale={options}w='if(gte(iw,ih),min(iw,{big}),min(iw,{small}))':"
+              f"h='if(gte(iw,ih),min(ih,{small}),min(ih,{big}))':"
+              'force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1')
+    if transfer == 'arib-std-b67' and v.get('color_space') == 'bt2020nc':
+        # Resize in 10-bit HLG before tone mapping. Includes Dolby Vision 8.4 base layers.
+        base = (resize + ',format=yuv420p10le,zscale=t=linear:npl=190,format=gbrpf32le,'
+                'zscale=p=bt709,tonemap=tonemap=hable:desat=3:peak=10,'
+                'zscale=t=bt709:m=bt709:r=tv,format=yuv420p')
+    elif hdr:
+        base = ('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=2,'
+                'zscale=t=bt709:m=bt709:r=tv,format=yuv420p,' + resize)
+    else:
+        base = resize
+    filters = (base + ',fps=30,format=yuv420p,'
+               'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv')
     return filters, hdr
 
 
@@ -283,14 +287,16 @@ def choose_adjustment(samples):
     # Require consistent evidence. One setting per clip prevents visible pumping.
     if len(samples) < 3:
         return 0, 0
-    if any(lo < 23 or hi > 228 or hi-lo < 48 or c < 5 or c > 48
-           for lo, hi, c in samples):
-        return 0, 0
+    # Decide independently. Avoid boosting near-monochrome or already vivid scenes.
+    n = len(samples)
+    muted = sum(8 <= c <= 28 for lo, hi, c in samples)
+    safe_color = all(5 <= c <= 40 and 18 <= lo and hi <= 232 and hi-lo >= 48 for lo, hi, c in samples)
+    saturation = 8 if safe_color and muted * 4 >= n * 3 else 0
     flat = sum(42 <= lo and hi <= 209 and hi-lo <= 150 for lo, hi, c in samples)
-    muted = sum(8 <= c <= 25 for lo, hi, c in samples)
-    if flat * 4 < len(samples) * 3:
-        return 0, 0
-    return (8 if muted * 4 >= len(samples) * 3 else 0), 6
+    safe_contrast = all(23 <= lo and hi <= 228 and hi-lo >= 48 and 5 <= c <= 48
+                        for lo, hi, c in samples)
+    contrast = 6 if safe_contrast and flat * 4 >= n * 3 else 0
+    return saturation, contrast
 
 
 def color_plan(src, v, duration_s, quality, threads, low_priority, manual):
@@ -328,8 +334,10 @@ def color_plan(src, v, duration_s, quality, threads, low_priority, manual):
     # Soft contrast curve with fixed video black/white; avoid clipping highlights.
     y = 'clip((val-16)/219,0,1)'
     curve = f"lutyuv=y='val+({contrast/100:.3f})*(val-125.5)*4*{y}*(1-{y})'"
+    if not contrast:
+        curve = ''
     if sat:
-        curve += f',hue=s={1+sat/100:.3f}'
+        curve += (',' if curve else '') + f'hue=s={1+sat/100:.3f}'
     return curve + ',', note
 
 
@@ -340,7 +348,7 @@ def encode_args(src, tmp, v, a, quality, threads, enhancement=""):
             '-threads', str(threads), '-filter_threads', str(threads), '-i', str(src), '-map', f"0:{v['index']}"]
     if a is not None:
         args += ['-map', f"0:{a['index']}", '-af', AUDIO_FILTER]
-    args += ['-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-profile:v', 'high', '-level:v', '4.0',
+    args += ['-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-profile:v', 'high', '-level:v', '4.0',
              '-maxrate', f'{VIDEO_MAXRATE // 1_000_000}M', '-bufsize', f'{2 * VIDEO_MAXRATE // 1_000_000}M',
              '-g', '60', '-threads', str(threads), '-pix_fmt', 'yuv420p',
              '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
@@ -611,7 +619,7 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
 
         journal = target / '.hamin-resume-v1.jsonl'
         history = load_resume(journal)
-        settings = [quality, list(manual) if manual is not None else 'auto-v1']
+        settings = [quality, list(manual) if manual is not None else 'auto-v2', 'tv-2']
         existing, conflicts = {}, {}
 
         def key(p):
