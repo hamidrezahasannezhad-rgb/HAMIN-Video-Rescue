@@ -20,7 +20,7 @@ import hamin_video as hv
 
 class LogicTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(hv.VERSION, '2.3-beta')
+        self.assertEqual(hv.VERSION, '2.4-beta')
 
     def test_filter_sdr(self):
         v = {'color_transfer': 'bt709', 'color_space': 'bt709'}
@@ -239,6 +239,13 @@ class LogicTests(unittest.TestCase):
             self.assertEqual(again, [])
             dg.assert_not_called()
 
+    def test_auto_steps_for_older_video(self):
+        self.assertEqual(hv.choose_adjustment([(60, 165, 11)] * 5), (12, 9))
+        self.assertEqual(hv.choose_adjustment([(38, 196, 24)] * 5), (8, 3))
+        self.assertEqual(hv.choose_adjustment([(60, 165, 1)] * 5), (0, 0))
+        self.assertEqual(hv.choose_adjustment([(24, 162, 23), (31, 158, 32), (24, 157, 27),
+                                               (23, 153, 24), (23, 152, 25)]), (8, 0))
+
     def test_color_guards(self):
         flat = [(55, 186, 16)] * 5
         self.assertEqual(hv.choose_adjustment(flat), (8, 6))
@@ -255,7 +262,7 @@ class LogicTests(unittest.TestCase):
         v = dict(color_space='bt2020nc', color_transfer='arib-std-b67', index=0)
         vf, _ = hv.filter_for(v, '1080')
         self.assertIn('npl=190', vf)
-        self.assertIn('desat=3:peak=10', vf)
+        self.assertIn('desat=0:peak=10', vf)
         self.assertLess(vf.index('format=yuv420p10le'), vf.index('tonemap='))
         v['color_transfer'] = 'smpte2084'
         self.assertNotIn('npl=190', hv.filter_for(v, '1080')[0])
@@ -265,8 +272,8 @@ class LogicTests(unittest.TestCase):
         fx, _ = hv.color_plan(None, v, 5, '1080', 2, True, (8, 0))
         self.assertEqual(fx, 'hue=s=1.080,')
         args, _ = hv.encode_args('a', 'b', v, None, '1080', 2, fx)
-        self.assertEqual(args[args.index('-crf')+1], '17')
-        self.assertEqual(args[args.index('-preset')+1], 'medium')
+        self.assertEqual(args[args.index('-crf')+1], '16')
+        self.assertEqual(args[args.index('-preset')+1], 'slow')
         self.assertEqual(args[args.index('-vf')+1].count('hue='), 1)
         self.assertEqual(hv.color_plan(None, v, 5, '1080', 2, True, (0, 0))[0], '')
 
