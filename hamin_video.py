@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""HAMIN Video Rescue 2.3 beta. Converts copies only. Never changes source videos."""
+"""HAMIN Video Rescue 2.4 beta. Converts copies only. Never changes source videos."""
 import argparse, csv, datetime, json, os, queue, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 import hamin_gui
 
-VERSION = '2.3-beta'
+VERSION = '2.4-beta'
 EXTS = {'.mov', '.mp4', '.m4v', '.avi', '.mkv', '.3gp', '.mts', '.m2ts'}
 BASE = Path(__file__).resolve().parent
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -162,9 +162,11 @@ def filter_for(v, quality):
               f"h='if(gte(iw,ih),min(ih,{small}),min(ih,{big}))':"
               'force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1')
     if transfer == 'arib-std-b67' and v.get('color_space') == 'bt2020nc':
+        # Disable the FFmpeg bright-pixel desaturation stage here. In HLG home
+        # video it can bleach bright skin and create abrupt patches of white.
         # Resize in 10-bit HLG before tone mapping. Includes Dolby Vision 8.4 base layers.
         base = (resize + ',format=yuv420p10le,zscale=t=linear:npl=190,format=gbrpf32le,'
-                'zscale=p=bt709,tonemap=tonemap=hable:desat=3:peak=10,'
+                'zscale=p=bt709,tonemap=tonemap=hable:desat=0:peak=10,'
                 'zscale=t=bt709:m=bt709:r=tv,format=yuv420p')
     elif hdr:
         base = ('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=2,'
@@ -292,10 +294,17 @@ def choose_adjustment(samples):
     muted = sum(8 <= c <= 28 for lo, hi, c in samples)
     safe_color = all(5 <= c <= 40 and 18 <= lo and hi <= 232 and hi-lo >= 48 for lo, hi, c in samples)
     saturation = 8 if safe_color and muted * 4 >= n * 3 else 0
+    # Stronger correction only for consistently faded, non-monochrome footage.
+    if safe_color and all(8 <= c <= 14 for lo, hi, c in samples):
+        saturation = 12
     flat = sum(42 <= lo and hi <= 209 and hi-lo <= 150 for lo, hi, c in samples)
     safe_contrast = all(23 <= lo and hi <= 228 and hi-lo >= 48 and 5 <= c <= 48
                         for lo, hi, c in samples)
     contrast = 6 if safe_contrast and flat * 4 >= n * 3 else 0
+    if safe_contrast and all(52 <= lo and hi <= 195 and hi-lo <= 120 for lo, hi, c in samples):
+        contrast = 9
+    elif safe_contrast and not contrast and all(36 <= lo and hi <= 214 and hi-lo <= 165 for lo, hi, c in samples):
+        contrast = 3
     return saturation, contrast
 
 
@@ -348,7 +357,7 @@ def encode_args(src, tmp, v, a, quality, threads, enhancement=""):
             '-threads', str(threads), '-filter_threads', str(threads), '-i', str(src), '-map', f"0:{v['index']}"]
     if a is not None:
         args += ['-map', f"0:{a['index']}", '-af', AUDIO_FILTER]
-    args += ['-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-profile:v', 'high', '-level:v', '4.0',
+    args += ['-vf', vf, '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-profile:v', 'high', '-level:v', '4.0',
              '-maxrate', f'{VIDEO_MAXRATE // 1_000_000}M', '-bufsize', f'{2 * VIDEO_MAXRATE // 1_000_000}M',
              '-g', '60', '-threads', str(threads), '-pix_fmt', 'yuv420p',
              '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
@@ -619,7 +628,7 @@ def batch(source, target, quality, emit, stop, threads=2, low_priority=True, pre
 
         journal = target / '.hamin-resume-v1.jsonl'
         history = load_resume(journal)
-        settings = [quality, list(manual) if manual is not None else 'auto-v2', 'tv-2']
+        settings = [quality, list(manual) if manual is not None else 'auto-v3', 'tv-3']
         existing, conflicts = {}, {}
 
         def key(p):
