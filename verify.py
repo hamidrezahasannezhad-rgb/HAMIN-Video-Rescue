@@ -418,7 +418,7 @@ def test_gui():
     try:
         import ctypes
         for _ in range(120):
-            if ctypes.windll.user32.FindWindowW(None, 'HAMIN | سازگاری ویدئو'):
+            if ctypes.windll.user32.FindWindowW(None, 'HAMIN Video Rescue  2.3  |  آرشیو فیلم‌های حامین'):
                 break
             time.sleep(1)
         else:
