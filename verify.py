@@ -297,7 +297,7 @@ def test_full_batch(src):
         # A main-loop line starts at the beginning of a line; diagnose lines start with 'عیب‌یابی'.
         assert f'\n[{n}/13] {name}' not in log, f'pretest film converted again in the main loop: {name}'
     assert '\n[4/13] 04 No Audio.avi' in log, log[-1500:]
-    assert 'HAMIN Video Rescue 2.3-beta | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
+    assert 'HAMIN Video Rescue 2.4-beta | کیفیت: 1080p | رشته‌ها: 2 | اولویت پایین: بله | آزمایش خودکار سه فیلم اول: بله' in log
     assert 'فضای لازم تقریبی:' in log and 'فضای خالی:' in log
     assert 'HLG HDR' in log and 'PQ HDR' in log and 'چرخش 90 درجه' in log
     assert not [p.name for p in out.iterdir() if p.name.startswith('.hamin-') and not (p.is_file() and p.name == '.hamin-resume-v1.jsonl')], 'temporary folder left behind'
@@ -418,7 +418,7 @@ def test_gui():
     try:
         import ctypes
         for _ in range(120):
-            if ctypes.windll.user32.FindWindowW(None, 'HAMIN Video Rescue  2.3  |  آرشیو فیلم‌های حامین'):
+            if ctypes.windll.user32.FindWindowW(None, 'HAMIN Video Rescue  2.4  |  آرشیو فیلم‌های حامین'):
                 break
             time.sleep(1)
         else:
