@@ -245,6 +245,31 @@ class LogicTests(unittest.TestCase):
         for frame in [(16, 235, 16), (50, 180, 0), (50, 180, 70), (85, 100, 8)]:
             self.assertEqual(hv.choose_adjustment(flat[:4] + [frame]), (0, 0))
 
+    def test_independent_auto_corrections(self):
+        self.assertEqual(hv.choose_adjustment([(25, 224, 19)] * 5), (8, 0))
+        self.assertEqual(hv.choose_adjustment([(60, 191, 37)] * 5), (0, 6))
+        self.assertEqual(hv.choose_adjustment([(25, 224, 32)] * 5), (0, 0))
+        self.assertEqual(hv.choose_adjustment([(60, 191, 19)] * 2), (0, 0))
+
+    def test_hlg_and_pq_are_separate(self):
+        v = dict(color_space='bt2020nc', color_transfer='arib-std-b67', index=0)
+        vf, _ = hv.filter_for(v, '1080')
+        self.assertIn('npl=190', vf)
+        self.assertIn('desat=3:peak=10', vf)
+        self.assertLess(vf.index('format=yuv420p10le'), vf.index('tonemap='))
+        v['color_transfer'] = 'smpte2084'
+        self.assertNotIn('npl=190', hv.filter_for(v, '1080')[0])
+
+    def test_manual_and_tv_quality(self):
+        v = dict(color_space='bt709', color_transfer='bt709', index=0)
+        fx, _ = hv.color_plan(None, v, 5, '1080', 2, True, (8, 0))
+        self.assertEqual(fx, 'hue=s=1.080,')
+        args, _ = hv.encode_args('a', 'b', v, None, '1080', 2, fx)
+        self.assertEqual(args[args.index('-crf')+1], '17')
+        self.assertEqual(args[args.index('-preset')+1], 'medium')
+        self.assertEqual(args[args.index('-vf')+1].count('hue='), 1)
+        self.assertEqual(hv.color_plan(None, v, 5, '1080', 2, True, (0, 0))[0], '')
+
     def test_torn_journal(self):
         with tempfile.TemporaryDirectory() as td:
             j, dst = Path(td)/'journal', Path(td)/'video'
